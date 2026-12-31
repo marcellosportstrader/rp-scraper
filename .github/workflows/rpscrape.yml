@@ -1,0 +1,135 @@
+# ============================================================
+# rpscrape — giornaliero + recupero archivio, ritmo "umano"
+#
+# Orari in UTC (Italia = UTC+1 d'inverno, UTC+2 d'estate).
+# Ogni lancio programmato aspetta in più 0-100 minuti a caso prima di iniziare.
+#
+#   giornaliero : gare di IERI           → parte tra le 13:37 e le 15:17 UTC circa
+#   recupero    : 1 giorno di archivio   → parte tra le 17:23 e le 19:03 UTC circa
+#
+# Per passare a 2 sessioni di recupero al giorno basta aggiungere una seconda
+# riga cron e aggiungerla anche alla lista BACKFILL_CRONS qui sotto.
+# ============================================================
+
+name: rpscrape
+
+on:
+  schedule:
+    - cron: '37 13 * * *'   # giornaliero
+    - cron: '23 17 * * *'   # recupero archivio
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Modalità'
+        type: choice
+        options: [daily, backfill]
+        default: daily
+      date:
+        description: 'Solo questa data (AAAA-MM-GG), facoltativo'
+        required: false
+        default: ''
+      no_delay:
+        description: 'Partire subito, senza attesa casuale'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rpscrape
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+
+    steps:
+      - name: Scarica questo repository
+        uses: actions/checkout@v4
+
+      - name: Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Modalità di questo lancio
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ inputs.mode }}
+          BACKFILL_CRONS: '23 17 * * *'
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            MODE="$INPUT_MODE"
+          elif echo "$BACKFILL_CRONS" | grep -qxF "$SCHEDULE"; then
+            MODE="backfill"
+          else
+            MODE="daily"
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "Modalità: $MODE"
+
+      - name: Scarica rpscrape-community (versione fissata) e applica le modifiche
+        run: |
+          COMMIT="$(tr -d '[:space:]' < config/fork_commit.txt)"
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::config/fork_commit.txt non contiene un commit valido: $COMMIT"
+            exit 1
+          fi
+          git clone --quiet https://github.com/Eatkin/rpscrape-community.git fork
+          git -C fork checkout --quiet "$COMMIT"
+          if ! git -C fork apply ../config/race.patch; then
+            echo "Applicazione esatta non riuscita, riprovo ignorando gli spazi..."
+            git -C fork apply --ignore-whitespace ../config/race.patch || {
+              echo "::error::Il patch di race.py non si applica al commit $COMMIT"
+              exit 1
+            }
+          fi
+          grep -q '"B": "NH Flat"' fork/scripts/utils/race.py
+          cp config/user_settings.toml fork/settings/user_settings.toml
+          cp src/human_rpscrape.py fork/scripts/human_rpscrape.py
+
+      - name: Dipendenze
+        run: |
+          python -m pip install --quiet --upgrade pip
+          if [ -f fork/requirements.txt ]; then
+            python -m pip install --quiet -r fork/requirements.txt
+          fi
+          python -m pip install --quiet curl_cffi jarowinkler rapidfuzz lxml orjson tomli tqdm python-dotenv requests
+
+      - name: Scraping e import
+        env:
+          RP_MODE: ${{ steps.mode.outputs.mode }}
+          RP_DATE: ${{ inputs.date }}
+          RP_NO_DELAY: ${{ inputs.no_delay }}
+          RP_BACKFILL_DAYS: '1'
+          RP_BRIDGE_URL: ${{ secrets.RP_BRIDGE_URL }}
+          RP_BRIDGE_SECRET: ${{ secrets.RP_BRIDGE_SECRET }}
+          PYTHONUNBUFFERED: '1'
+        run: python src/run.py
+
+      - name: Salva lo stato nel repository
+        if: always()
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/state.json
+          if git diff --cached --quiet; then
+            echo "Stato invariato."
+            exit 0
+          fi
+          git commit --quiet -m "stato: $MODE $(date -u +%F)"
+          for i in 1 2 3; do
+            if git pull --quiet --rebase origin "$BRANCH" && git push --quiet origin "HEAD:$BRANCH"; then
+              echo "Stato salvato."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::warning::Non sono riuscito a salvare lo stato nel repository."
