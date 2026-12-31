@@ -49,7 +49,7 @@ IMPORTER      = ROOT / 'src' / 'rp_csv_importer.py'
 
 ARCHIVE_START        = date(2026, 5, 28)   # primo giorno mancante nel DB
 MAX_ATTEMPTS         = 3                   # dopo 3 tentativi falliti il giorno viene accettato/saltato
-BSP_MIN_PCT          = 80                  # sotto questa % di BSP il giorno viene riprovato più avanti
+BSP_MIN_PCT          = 0                   # controllo BSP disattivato (dati Betfair non scaricati); 80 per riattivarlo
 START_DELAY_MINUTES  = (0, 100)            # attesa casuale prima di iniziare (solo lanci programmati)
 PAUSE_BETWEEN_DAYS   = (600, 1200)         # se si fanno più giorni in un lancio: 10-20 minuti tra l'uno e l'altro
 SCRAPE_TIMEOUT       = 4 * 3600            # limite di sicurezza per una singola giornata
@@ -230,7 +230,7 @@ def process_date(d):
         log(f'ERRORE import (exit code {rc})')
         return EXIT_ERROR, rows, bsp
 
-    if bsp * 100 < rows * BSP_MIN_PCT:
+    if BSP_MIN_PCT > 0 and bsp * 100 < rows * BSP_MIN_PCT:
         log(f'ATTENZIONE: BSP su {bsp}/{rows} partenti (sotto il {BSP_MIN_PCT}%): giorno da riprovare più avanti.')
         return EXIT_LOW_BSP, rows, bsp
     return EXIT_OK, rows, bsp
