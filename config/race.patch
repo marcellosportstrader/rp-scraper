@@ -1,0 +1,129 @@
+--- a/scripts/utils/race.py
++++ b/scripts/utils/race.py
+@@ -24,10 +24,36 @@
+ 
+ RACE_TYPE_CODES: dict[str, str] = {
+     "F": "Flat",
++    "X": "Flat",  # Flat All-Weather (verificato su Newcastle AW 12/12/2026)
+     "H": "Hurdle",
+     "C": "Chase",
++    "B": "NH Flat",  # Bumper / National Hunt Flat (verificato su Plumpton 14/12/2026)
+ }
+ 
++# Patch locale (VPS terrasamba): per i codici raceTypeCode non presenti in RACE_TYPE_CODES
++# il tipo viene ricavato dal titolo della corsa invece di usare "NH Flat" come default.
++REGEX_NH_FLAT = r"\b(national hunt flat|n\.?\s?h\.?\s?flat|bumper)\b"
++REGEX_CHASE = r"\b(steeple-?chase|chase)\b"
++REGEX_HURDLE = r"\bhurdles?\b"
++
++_unknown_type_codes_warned: set[str] = set()
++
++# Campi Betfair copiati dalla BSPMap sul runner (se presenti nella riga Betfair)
++BETFAIR_FIELDS: tuple[str, ...] = (
++    "bsp",
++    "wap",
++    "morning_wap",
++    "pre_min",
++    "pre_max",
++    "ip_min",
++    "ip_max",
++    "morning_vol",
++    "pre_vol",
++    "ip_vol",
++)
++
++BETFAIR_MIN_SIMILARITY = 0.77
++
+ 
+ class VoidRaceError(Exception):
+     pass
+@@ -49,6 +75,31 @@
+     return "" if text in {"–", "-"} else text
+ 
+ 
++def resolve_race_type(code: str | None, race_title: str, url: str = "") -> str:
++    code = (code or "").strip()
++
++    if code in RACE_TYPE_CODES:
++        return RACE_TYPE_CODES[code]
++
++    if code not in _unknown_type_codes_warned:
++        _unknown_type_codes_warned.add(code)
++        print(
++            f"WARN: raceTypeCode sconosciuto '{code}' - tipo ricavato dal titolo ({url})",
++            file=sys.stderr,
++        )
++
++    title = (race_title or "").lower()
++
++    if search(REGEX_NH_FLAT, title):
++        return "NH Flat"
++    if search(REGEX_CHASE, title):
++        return "Chase"
++    if search(REGEX_HURDLE, title):
++        return "Hurdle"
++
++    return "Flat"
++
++
+ class Race:
+     def __init__(
+         self,
+@@ -111,7 +162,7 @@
+             self.race_info.dist_m,
+         ) = self.get_race_distances(header.get("distanceShort") or "", header.get("distanceYard"))
+ 
+-        self.race_info.race_type = RACE_TYPE_CODES.get(header.get("raceTypeCode") or "", "NH Flat")
++        self.race_info.race_type = resolve_race_type(header.get("raceTypeCode"), header["raceTitle"], self.url)
+         self.race_info.ran = str(details.get("numberOfRunners") or len(race_result["runners"]))
+ 
+         self._parse_runners(race_result["runners"], header)
+@@ -361,18 +412,36 @@
+         if not bsp:
+             return
+ 
+-        for i, horse in enumerate(self.runner_info.horse):
+-            name = horse.split("(")[0].strip().lower()
+-            for row in bsp:
+-                if jarowinkler_similarity(name, row.horse) >= 0.77:
+-                    self.runner_info.bsp[i] = row.bsp or ""
+-                    self.runner_info.pre_min[i] = row.pre_min or ""
+-                    self.runner_info.pre_max[i] = row.pre_max or ""
+-                    self.runner_info.ip_min[i] = row.ip_min or ""
+-                    self.runner_info.ip_max[i] = row.ip_max or ""
+-                    self.runner_info.pre_vol[i] = row.pre_vol or ""
+-                    self.runner_info.ip_vol[i] = row.ip_vol or ""
+-                    break
++        names = [horse.split("(")[0].strip().lower() for horse in self.runner_info.horse]
++
++        # Tutte le coppie (cavallo RP, riga Betfair) sopra soglia, ordinate per somiglianza decrescente:
++        # ogni cavallo RP e ogni riga Betfair vengono abbinati al massimo una volta (best match).
++        candidates: list[tuple[float, int, int]] = []
++        for i, name in enumerate(names):
++            for j, row in enumerate(bsp):
++                similarity = jarowinkler_similarity(name, row.horse)
++                if similarity >= BETFAIR_MIN_SIMILARITY:
++                    candidates.append((similarity, i, j))
++
++        candidates.sort(key=lambda c: c[0], reverse=True)
++
++        matched_runners: set[int] = set()
++        matched_rows: set[int] = set()
++
++        for _, i, j in candidates:
++            if i in matched_runners or j in matched_rows:
++                continue
++
++            matched_runners.add(i)
++            matched_rows.add(j)
++
++            row = bsp[j]
++            for field in BETFAIR_FIELDS:
++                values = getattr(self.runner_info, field, None)
++                if values is None or i >= len(values):
++                    continue
++                value = getattr(row, field, None)
++                values[i] = "" if value is None else value
+ 
+     def parse_race_bands(self, race_title: str, ages_allowed: str | None) -> tuple[str, str]:
+         age_band = (ages_allowed or "").strip()
