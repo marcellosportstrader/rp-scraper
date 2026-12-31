@@ -1,18 +1,17 @@
 # User settings - rpscrape-community (GitHub Actions)
 # Basato su default_settings.toml. Differenze rispetto al default:
 #   auto_update  = false  (niente aggiornamenti automatici dal cron)
-#   betfair_data = true   (campi Betfair BSP / WAP / min-max / volumi)
 #   race_id      = true   (chiave per evitare duplicati)
 #   horse_id     = true   (storico per cavallo, utile per DOB)
 #   ts           = true   (Topspeed, presente nei CSV vecchi)
-#   tutti i campi [fields.betfair] attivi
+#   campi [fields.betfair] disattivati (niente dati Betfair)
 #   [network] ritmo "umano": 40-120 s tra le richieste (dopo il blocco IP della VPS del 17/12/2026)
 #   + pause lunghe di 3-8 minuti ogni 8-15 richieste (aggiunte da src/human_rpscrape.py)
 
 auto_update = false # Check for updates to remote repo and automatically pull
 gzip_output = false # If false save uncompressed .csv files, if true save compressed .csv.gz files
 
-betfair_data = true # Get Betfair data
+betfair_data = false # Get Betfair data (disattivato: si usano solo i dati Racing Post)
 
 [network]
 timeout = 30        # Request timeout in seconds
@@ -101,13 +100,13 @@ silk_url = false # Url of owners silks image
 comment = true # Form in running comments
 
 [fields.betfair]
-bsp = true         # Betfair Starting Price
-wap = true         # Weighted Average Price
-morning_wap = true # Weighted Average Price before 11am
-pre_min = true     # Minimum price placed before the off
-pre_max = true     # Maximum price placed before the off
-ip_min = true      # Minimum price placed in-play
-ip_max = true      # Maximum price placed in-play
-morning_vol = true # Amount traded before 11am
-pre_vol = true     # Amount traded before the off
-ip_vol = true      # Amount traded in-play
+bsp = false         # Betfair Starting Price
+wap = false         # Weighted Average Price
+morning_wap = false # Weighted Average Price before 11am
+pre_min = false     # Minimum price placed before the off
+pre_max = false     # Maximum price placed before the off
+ip_min = false      # Minimum price placed in-play
+ip_max = false      # Maximum price placed in-play
+morning_vol = false # Amount traded before 11am
+pre_vol = false     # Amount traded before the off
+ip_vol = false      # Amount traded in-play
